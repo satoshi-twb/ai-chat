@@ -1,0 +1,122 @@
+name: CI / CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  PROJECT_ID: ai-chat-491208
+  REGION: asia-northeast1
+  SERVICE: ai-chat
+  IMAGE: asia-northeast1-docker.pkg.dev/ai-chat-491208/ai-chat/app
+
+jobs:
+  # -------------------------------------------------------------------------
+  # CI: Lint / Test / Build / Docker check
+  # -------------------------------------------------------------------------
+  ci:
+    name: Lint / Test / Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # -----------------------------------------------------------------------
+      # Lint
+      # -----------------------------------------------------------------------
+      - name: Lint
+        run: npm run lint
+
+      # -----------------------------------------------------------------------
+      # Test
+      # CI=true により Vitest は自動で非ウォッチモード (--run 相当) で動作する
+      # -----------------------------------------------------------------------
+      - name: Test
+        run: npm run test
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY || 'sk-ant-placeholder' }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI || 'mongodb://localhost/placeholder' }}
+
+      # -----------------------------------------------------------------------
+      # Build
+      # -----------------------------------------------------------------------
+      - name: Build
+        run: npm run build
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY || 'sk-ant-placeholder' }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI || 'mongodb://localhost/placeholder' }}
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      # -----------------------------------------------------------------------
+      # Docker ビルド検証 (Dockerfile の破損を早期検出)
+      # -----------------------------------------------------------------------
+      - name: Docker build check
+        run: docker build -t ai-chat:test .
+
+  # -------------------------------------------------------------------------
+  # Deploy: main ブランチへの push 時のみ Cloud Run へデプロイ
+  # -------------------------------------------------------------------------
+  deploy:
+    name: Deploy to Cloud Run
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write  # Workload Identity Federation に必要
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Workload Identity Federation によるキーレス認証
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      # コミット SHA をタグにしてイメージをビルド & プッシュ
+      - name: Build and push Docker image
+        run: |
+          docker build -t ${{ env.IMAGE }}:${{ github.sha }} .
+          docker push ${{ env.IMAGE }}:${{ github.sha }}
+
+      # Cloud Run へデプロイ
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy ${{ env.SERVICE }} \
+            --image=${{ env.IMAGE }}:${{ github.sha }} \
+            --region=${{ env.REGION }} \
+            --platform=managed \
+            --allow-unauthenticated \
+            --min-instances=0 \
+            --set-secrets="ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,MONGODB_URI=MONGODB_URI:latest" \
+            --project=${{ env.PROJECT_ID }}
+
+      - name: Show service URL
+        run: |
+          gcloud run services describe ${{ env.SERVICE }} \
+            --region=${{ env.REGION }} \
+            --project=${{ env.PROJECT_ID }} \
+            --format="value(status.url)"

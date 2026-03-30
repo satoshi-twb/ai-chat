@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- チャットバブル本体 -->
+  <rect x="2" y="2" width="28" height="21" rx="6" fill="#3b82f6"/>
+  <!-- 吹き出し三角 -->
+  <polygon points="7,23 14,23 10,29" fill="#3b82f6"/>
+  <!-- タイピングドット -->
+  <circle cx="11" cy="12.5" r="2.5" fill="white"/>
+  <circle cx="16" cy="12.5" r="2.5" fill="white"/>
+  <circle cx="21" cy="12.5" r="2.5" fill="white"/>
+</svg>
